@@ -2,6 +2,7 @@ import os
 import random
 import re
 import sys
+import time
 import requests
 from google import genai
 from google.genai.errors import APIError
@@ -57,19 +58,25 @@ def save_history(topic: str) -> None:
 
 
 def generate_with_gemini(client: genai.Client, prompt: str) -> str:
-    """Gemini 모델 호출 (안정적인 fallback 탑재)"""
+    """Gemini 모델 호출 (일시적 503/429 혼잡 시 대기 후 재시도 포함)"""
     models_to_try = ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3.8-flash"]
+    retry_delays = [5, 15, 30]
     last_error = None
-    for model_name in models_to_try:
-        try:
-            res = client.models.generate_content(model=model_name, contents=prompt)
-            if res.text and res.text.strip():
-                return res.text.strip()
-        except APIError as e:
-            print(f"[알림] {model_name} 호출 에러: {e}. 다음 모델 시도...")
-            last_error = e
-        except Exception as e:
-            last_error = e
+    for attempt in range(len(retry_delays) + 1):
+        for model_name in models_to_try:
+            try:
+                res = client.models.generate_content(model=model_name, contents=prompt)
+                if res.text and res.text.strip():
+                    return res.text.strip()
+            except APIError as e:
+                print(f"[알림] {model_name} 호출 에러: {e}. 다음 모델 시도...")
+                last_error = e
+            except Exception as e:
+                last_error = e
+        if attempt < len(retry_delays):
+            delay = retry_delays[attempt]
+            print(f"[대기] Gemini 서버 혼잡으로 {delay}초 후 재시도합니다 ({attempt + 1}/{len(retry_delays)})...")
+            time.sleep(delay)
     raise RuntimeError(f"Gemini API 호출에 모두 실패했습니다: {last_error}")
 
 
