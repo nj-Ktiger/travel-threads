@@ -154,6 +154,24 @@ TOPIC_TITLE: [오늘 다룬 주제 한 줄 요약]
     }
 
 
+def _post_telegram_with_retry(url: str, payload: dict, retries: int = 3) -> requests.Response:
+    """텔레그램 API 일시적 네트워크 끊김(ConnectionResetError 등) 시 재시도합니다."""
+    last_err = None
+    for attempt in range(retries):
+        try:
+            resp = requests.post(url, json=payload, timeout=15)
+            if resp.ok or resp.status_code < 500:
+                return resp
+            last_err = RuntimeError(f"HTTP {resp.status_code}: {resp.text}")
+        except requests.RequestException as e:
+            last_err = e
+        if attempt < retries - 1:
+            wait_sec = 3 * (attempt + 1)
+            print(f"[알림] 텔레그램 전송 일시 오류({last_err}), {wait_sec}초 후 재시도...")
+            time.sleep(wait_sec)
+    raise RuntimeError(f"텔레그램 API 전송 실패: {last_err}")
+
+
 def send_to_telegram(data: dict) -> None:
     """스마트폰 텔레그램으로 바로 복사해서 올릴 수 있게 텍스트 본문을 전송합니다."""
     msg_api = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
@@ -164,14 +182,14 @@ def send_to_telegram(data: dict) -> None:
         "text": f"🧵 [오늘의 쓰레드] {data['topic']}\n👇 아래 글만 꾹 눌러 복사해서 사진 없이 그대로 올리세요!",
         "disable_web_page_preview": True,
     }
-    requests.post(msg_api, json=header_payload, timeout=15)
+    _post_telegram_with_retry(msg_api, header_payload)
 
     body_payload = {
         "chat_id": TELEGRAM_CHAT_ID,
         "text": data["threads_post"],
         "disable_web_page_preview": True,
     }
-    m_resp = requests.post(msg_api, json=body_payload, timeout=15)
+    m_resp = _post_telegram_with_retry(msg_api, body_payload)
     if not m_resp.ok:
         print(f"[에러] 텍스트 전송 실패: {m_resp.status_code} - {m_resp.text}")
         m_resp.raise_for_status()
